@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  UNIFFI_BINDGEN_GO_VERSION: v0.5.0+v0.29.5
+  UNIFFI_BINDGEN_GO_VERSION: v0.7.1+v0.31.0
 
 jobs:
   go-bindings:
@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.85
+        uses: dtolnay/rust-toolchain@1.87
 
       - name: Install Go
         uses: actions/setup-go@v5
@@ -41,12 +41,7 @@ jobs:
 
       - name: Run go vet
         working-directory: go
-        # UniFFI 0.29 passes object handles as pointers, so the generated code
-        # converts an integer read from a buffer into an unsafe.Pointer in the
-        # Read method of every object converter. Those pointers are Rust Arc
-        # addresses outside the Go heap, which the unsafeptr analyzer cannot
-        # tell apart from misuse. Every other analyzer stays on.
-        run: go vet -unsafeptr=false ./...
+        run: go vet ./...
 
       - name: Build and run Go tests
         working-directory: go

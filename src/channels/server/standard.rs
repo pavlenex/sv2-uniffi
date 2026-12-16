@@ -1,16 +1,16 @@
 use crate::channels::server::chain_tip::Sv2ChainTip;
-use binary_sv2::U256;
+use binary_sv2::U256Owned;
 use bitcoin::transaction::TxOut;
 use bitcoin::Target;
 use channels_sv2::server::share_accounting::{
     ShareValidationError as InnerShareValidationError,
     ShareValidationResult as InnerShareValidationResult,
 };
-use channels_sv2::server::{
-    jobs::{job_store::DefaultJobStore, standard::StandardJob},
-    standard::StandardChannel,
+use channels_sv2::server::standard::StandardChannel;
+use std::{
+    convert::TryInto,
+    sync::{Arc, Mutex},
 };
-use std::{convert::TryInto, sync::Mutex};
 
 use crate::channels::extranonce::prefix::Sv2ExtranoncePrefix;
 use crate::channels::server::error::Sv2ServerStandardChannelError;
@@ -27,11 +27,43 @@ use crate::messages::{
     Sv2Message,
 };
 
-use std::sync::Arc;
-
 #[derive(uniffi::Object)]
 pub struct Sv2StandardChannelServer {
-    pub inner: Mutex<StandardChannel<'static, DefaultJobStore<StandardJob<'static>>>>,
+    pub inner: Mutex<StandardChannel>,
+}
+
+fn map_share_validation_error(err: InnerShareValidationError) -> Sv2ServerStandardChannelError {
+    let (error, error_code) = match err {
+        InnerShareValidationError::Invalid(code) => {
+            (ShareValidationError::Invalid, Some(code.to_string()))
+        }
+        InnerShareValidationError::Stale(code) => {
+            (ShareValidationError::Stale, Some(code.to_string()))
+        }
+        InnerShareValidationError::InvalidJobId(code) => {
+            (ShareValidationError::InvalidJobId, Some(code.to_string()))
+        }
+        InnerShareValidationError::DoesNotMeetTarget(code) => (
+            ShareValidationError::DoesNotMeetTarget,
+            Some(code.to_string()),
+        ),
+        InnerShareValidationError::VersionRollingNotAllowed(code) => (
+            ShareValidationError::VersionRollingNotAllowed,
+            Some(code.to_string()),
+        ),
+        InnerShareValidationError::DuplicateShare(code) => {
+            (ShareValidationError::DuplicateShare, Some(code.to_string()))
+        }
+        InnerShareValidationError::BadExtranonceSize(code) => (
+            ShareValidationError::BadExtranonceSize,
+            Some(code.to_string()),
+        ),
+        InnerShareValidationError::NoChainTip => (ShareValidationError::NoChainTip, None),
+        InnerShareValidationError::SeenSharesBudgetExhausted => {
+            (ShareValidationError::SeenSharesBudgetExhausted, None)
+        }
+    };
+    Sv2ServerStandardChannelError::ShareValidationFailed { error, error_code }
 }
 
 #[uniffi::export]
@@ -52,7 +84,6 @@ impl Sv2StandardChannelServer {
             .try_into()
             .map_err(|_| Sv2ServerStandardChannelError::BadMaxTarget)?;
         let max_target = Target::from_le_bytes(max_target);
-        let job_store = DefaultJobStore::new();
         let extranonce_prefix = extranonce_prefix
             .take_inner()
             .map_err(|_| Sv2ServerStandardChannelError::FailedToConsumeExtranoncePrefix)?;
@@ -65,8 +96,8 @@ impl Sv2StandardChannelServer {
             nominal_hashrate,
             share_batch_size as usize,
             expected_share_per_minute,
-            job_store,
             pool_tag_string,
+            None,
         )
         .map_err(|_| Sv2ServerStandardChannelError::FailedToCreateStandardChannel)?;
         Ok(Self {
@@ -118,8 +149,8 @@ impl Sv2StandardChannelServer {
         .map_err(|error| Sv2ServerStandardChannelError::FailedToConvertMessage { error })?;
 
         let inner_template = match any_message {
-            parsers_sv2::AnyMessage::TemplateDistribution(
-                parsers_sv2::TemplateDistribution::NewTemplate(template),
+            parsers_sv2::AnyMessageOwned::TemplateDistribution(
+                parsers_sv2::TemplateDistributionOwned::NewTemplate(template),
             ) => template,
             _ => return Err(Sv2ServerStandardChannelError::MessageIsNotNewTemplate),
         };
@@ -162,8 +193,8 @@ impl Sv2StandardChannelServer {
         .map_err(|error| Sv2ServerStandardChannelError::FailedToConvertMessage { error })?;
 
         let inner_set_new_prev_hash = match any_message {
-            parsers_sv2::AnyMessage::TemplateDistribution(
-                parsers_sv2::TemplateDistribution::SetNewPrevHash(set_new_prev_hash),
+            parsers_sv2::AnyMessageOwned::TemplateDistribution(
+                parsers_sv2::TemplateDistributionOwned::SetNewPrevHash(set_new_prev_hash),
             ) => set_new_prev_hash,
             _ => return Err(Sv2ServerStandardChannelError::MessageIsNotSetNewPrevHash),
         };
@@ -187,15 +218,13 @@ impl Sv2StandardChannelServer {
             .map_err(|error| Sv2ServerStandardChannelError::FailedToConvertMessage { error })?;
 
         let inner_share = match any_message {
-            parsers_sv2::AnyMessage::Mining(parsers_sv2::Mining::SubmitSharesStandard(share)) => {
-                share
-            }
+            parsers_sv2::AnyMessageOwned::Mining(
+                parsers_sv2::MiningOwned::SubmitSharesStandard(share),
+            ) => share,
             _ => return Err(Sv2ServerStandardChannelError::MessageIsNotSubmitSharesStandard),
         };
 
-        let result = channel.validate_share(inner_share);
-
-        match result {
+        match channel.validate_share(inner_share) {
             Ok(InnerShareValidationResult::Valid(hash)) => Ok(ShareValidationResult::Valid {
                 share_hash: hash[..].to_vec(),
             }),
@@ -206,51 +235,7 @@ impl Sv2StandardChannelServer {
                     coinbase,
                 })
             }
-            Err(InnerShareValidationError::Invalid) => {
-                Err(Sv2ServerStandardChannelError::ShareValidationFailed {
-                    error: ShareValidationError::Invalid,
-                })
-            }
-            Err(InnerShareValidationError::Stale) => {
-                Err(Sv2ServerStandardChannelError::ShareValidationFailed {
-                    error: ShareValidationError::Stale,
-                })
-            }
-            Err(InnerShareValidationError::InvalidJobId) => {
-                Err(Sv2ServerStandardChannelError::ShareValidationFailed {
-                    error: ShareValidationError::InvalidJobId,
-                })
-            }
-            Err(InnerShareValidationError::DoesNotMeetTarget) => {
-                Err(Sv2ServerStandardChannelError::ShareValidationFailed {
-                    error: ShareValidationError::DoesNotMeetTarget,
-                })
-            }
-            Err(InnerShareValidationError::VersionRollingNotAllowed) => {
-                Err(Sv2ServerStandardChannelError::ShareValidationFailed {
-                    error: ShareValidationError::VersionRollingNotAllowed,
-                })
-            }
-            Err(InnerShareValidationError::DuplicateShare) => {
-                Err(Sv2ServerStandardChannelError::ShareValidationFailed {
-                    error: ShareValidationError::DuplicateShare,
-                })
-            }
-            Err(InnerShareValidationError::InvalidCoinbase) => {
-                Err(Sv2ServerStandardChannelError::ShareValidationFailed {
-                    error: ShareValidationError::InvalidCoinbase,
-                })
-            }
-            Err(InnerShareValidationError::NoChainTip) => {
-                Err(Sv2ServerStandardChannelError::ShareValidationFailed {
-                    error: ShareValidationError::NoChainTip,
-                })
-            }
-            Err(InnerShareValidationError::BadExtranonceSize) => {
-                Err(Sv2ServerStandardChannelError::ShareValidationFailed {
-                    error: ShareValidationError::BadExtranonceSize,
-                })
-            }
+            Err(err) => Err(map_share_validation_error(err)),
         }
     }
 
@@ -270,8 +255,9 @@ impl Sv2StandardChannelServer {
             .inner
             .lock()
             .map_err(|_| Sv2ServerStandardChannelError::LockError)?;
-        let inner_jobs = channel.get_past_job(job_id);
-        let job = inner_jobs.map(|job| Arc::new(Sv2StandardJob::from_inner(job.clone())));
+        let job = channel
+            .get_past_job(job_id)
+            .map(|job| Arc::new(Sv2StandardJob::from_inner(job.clone())));
         Ok(job)
     }
 
@@ -294,8 +280,9 @@ impl Sv2StandardChannelServer {
             .inner
             .lock()
             .map_err(|_| Sv2ServerStandardChannelError::LockError)?;
-        let inner_job = channel.get_future_job(job_id);
-        let job = inner_job.map(|job| Arc::new(Sv2StandardJob::from_inner(job.clone())));
+        let job = channel
+            .get_future_job(job_id)
+            .map(|job| Arc::new(Sv2StandardJob::from_inner(job.clone())));
         Ok(job)
     }
 
@@ -307,8 +294,7 @@ impl Sv2StandardChannelServer {
             .inner
             .lock()
             .map_err(|_| Sv2ServerStandardChannelError::LockError)?;
-        let inner_template_to_job_id = channel.get_future_job_id_from_template_id(template_id);
-        Ok(inner_template_to_job_id)
+        Ok(channel.get_future_job_id_from_template_id(template_id))
     }
 
     pub fn get_target(&self) -> Result<Vec<u8>, Sv2ServerStandardChannelError> {
@@ -316,8 +302,8 @@ impl Sv2StandardChannelServer {
             .inner
             .lock()
             .map_err(|_| Sv2ServerStandardChannelError::LockError)?;
-        let target_u256: U256 = (*channel.get_target()).to_le_bytes().into();
-        Ok(target_u256.to_vec())
+        let target_u256: U256Owned = (*channel.get_target()).to_le_bytes().into();
+        Ok(target_u256.as_ref().to_vec())
     }
 
     pub fn get_extranonce_prefix(&self) -> Result<Vec<u8>, Sv2ServerStandardChannelError> {
@@ -333,7 +319,7 @@ impl Sv2StandardChannelServer {
             .inner
             .lock()
             .map_err(|_| Sv2ServerStandardChannelError::LockError)?;
-        Ok(channel.get_user_identity().clone())
+        Ok(channel.get_user_identity().to_string())
     }
 
     pub fn get_nominal_hashrate(&self) -> Result<f32, Sv2ServerStandardChannelError> {
@@ -367,8 +353,8 @@ impl Sv2StandardChannelServer {
             .inner
             .lock()
             .map_err(|_| Sv2ServerStandardChannelError::LockError)?;
-        let target_u256: U256 = (*channel.get_requested_max_target()).to_le_bytes().into();
-        Ok(target_u256.to_vec())
+        let target_u256: U256Owned = (*channel.get_requested_max_target()).to_le_bytes().into();
+        Ok(target_u256.as_ref().to_vec())
     }
 
     pub fn get_stale_job(
@@ -394,7 +380,9 @@ impl Sv2StandardChannelServer {
             .inner
             .lock()
             .map_err(|_| Sv2ServerStandardChannelError::LockError)?;
-        channel.set_target(target);
+        channel
+            .set_target(target)
+            .map_err(|_| Sv2ServerStandardChannelError::InvalidTarget)?;
         Ok(())
     }
 

@@ -26,8 +26,8 @@ func assertInitialAccounting(t *testing.T, accounting *sv2.ShareAccounting, expe
 	if got := accounting.GetLastBatchAccepted(); got != 0 {
 		t.Fatalf("GetLastBatchAccepted() = %d, want 0", got)
 	}
-	if got := accounting.GetLastBatchWorkSum(); got != 0.0 {
-		t.Fatalf("GetLastBatchWorkSum() = %v, want 0.0", got)
+	if got := accounting.GetLastBatchWorkSum(); got != 0 {
+		t.Fatalf("GetLastBatchWorkSum() = %d, want 0", got)
 	}
 	if got := accounting.GetShareBatchSize(); got != expectedBatchSize {
 		t.Fatalf("GetShareBatchSize() = %d, want %d", got, expectedBatchSize)

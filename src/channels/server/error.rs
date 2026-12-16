@@ -6,9 +6,12 @@ use std::fmt::Display;
 pub enum Sv2ServerExtendedChannelError {
     LockError,
     BadMaxTarget,
+    InvalidTarget,
     InvalidNominalHashrate,
     RequestedMinExtranonceSizeTooLarge,
-    FailedToConvertMessage { error: Sv2MessageError },
+    FailedToConvertMessage {
+        error: Sv2MessageError,
+    },
     FailedToCreateExtendedChannel,
     FailedToConsumeExtranoncePrefix,
     FailedToUpdateChannel,
@@ -23,7 +26,10 @@ pub enum Sv2ServerExtendedChannelError {
     MessageIsNotSubmitSharesExtended,
     MessageIsNotNewExtendedMiningJob,
     MessageIsNotGroupChannelJob,
-    ShareValidationFailed { error: ShareValidationError },
+    ShareValidationFailed {
+        error: ShareValidationError,
+        error_code: Option<String>,
+    },
     FailedToGetActiveJob,
 }
 
@@ -38,6 +44,7 @@ pub enum Sv2ServerStandardChannelError {
     FailedToCreateStandardChannel,
     FailedToConsumeExtranoncePrefix,
     BadMaxTarget,
+    InvalidTarget,
     LockError,
     FailedToUpdateChannel,
     ExtranoncePrefixTooLarge,
@@ -46,9 +53,14 @@ pub enum Sv2ServerStandardChannelError {
     MessageIsNotSubmitSharesStandard,
     MessageIsNotNewMiningJob,
     FailedToProcessNewPrevHash,
-    FailedToConvertMessage { error: Sv2MessageError },
+    FailedToConvertMessage {
+        error: Sv2MessageError,
+    },
     FailedToProcessNewTemplate,
-    ShareValidationFailed { error: ShareValidationError },
+    ShareValidationFailed {
+        error: ShareValidationError,
+        error_code: Option<String>,
+    },
     FailedToGetActiveJob,
     FailedToProcessGroupChannelJob,
 }
@@ -70,6 +82,7 @@ pub enum Sv2ServerGroupChannelError {
     FailedToProcessNewTemplate,
     FailedToConvertMessage { error: Sv2MessageError },
     FailedToProcessNewPrevHash,
+    FailedToSetFullExtranonceSize,
 }
 
 impl Display for Sv2ServerGroupChannelError {

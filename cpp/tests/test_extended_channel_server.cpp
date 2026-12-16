@@ -83,7 +83,7 @@ sv2::SetNewPrevHashTemplateDistribution make_set_new_prev_hash(uint32_t ntime) {
     return sv2::SetNewPrevHashTemplateDistribution{
         .template_id = 1,
         .prev_hash = prev_hash_bytes(),
-        .header_timestamp = ntime,
+        .ntime_start = ntime,
         .nbits = 503543726,
         .target = target_bytes(),
     };
@@ -96,7 +96,7 @@ sv2::SetCustomMiningJob make_set_custom_mining_job(uint32_t ntime) {
         .mining_job_token = {},
         .version = 536870912,
         .prev_hash = prev_hash_bytes(),
-        .min_ntime = ntime,
+        .ntime_start = ntime,
         .nbits = 503543726,
         .coinbase_tx_version = 2,
         .coinbase_prefix = sv2cpp::test::repeated_byte(0x00, 32),

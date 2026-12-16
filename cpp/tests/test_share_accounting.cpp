@@ -39,7 +39,7 @@ void assert_initial_accounting(
     );
     require_eq(
         accounting->get_last_batch_work_sum(),
-        0.0,
+        0ULL,
         "unexpected initial last_batch_work_sum"
     );
     require_eq(

@@ -7,7 +7,7 @@ The bindings are generated with [`uniffi-bindgen-go`](https://github.com/NordSec
 ## Install generator
 
 ```shell
-cargo install --locked uniffi-bindgen-go --git https://github.com/NordSecurity/uniffi-bindgen-go --tag v0.5.0+v0.29.5
+cargo install --locked uniffi-bindgen-go --git https://github.com/NordSecurity/uniffi-bindgen-go --tag v0.7.1+v0.31.0
 ```
 
 ## Build locally

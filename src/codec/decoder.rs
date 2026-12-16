@@ -1,4 +1,4 @@
-use codec_sv2::{StandardNoiseDecoder as InnerNoiseDecoder, StandardSv2Frame};
+use codec_sv2::{Decrypted, NoiseDecoder as InnerNoiseDecoder};
 use parsers_sv2::AnyMessage as InnerAnyMessage;
 
 use std::{
@@ -13,36 +13,27 @@ use crate::{
 
 #[derive(uniffi::Object)]
 pub struct Sv2Decoder {
-    inner: Mutex<InnerNoiseDecoder<InnerAnyMessage<'static>>>,
-    buffer_size: Mutex<u32>,
+    inner: Mutex<InnerNoiseDecoder>,
 }
 
 #[uniffi::export]
 impl Sv2Decoder {
     #[uniffi::constructor]
     pub fn new() -> Self {
-        let mut inner_decoder = InnerNoiseDecoder::new();
-        let initial_writable_size = inner_decoder.writable().len() as u32;
-
         Self {
-            inner: Mutex::new(inner_decoder),
-            buffer_size: Mutex::new(initial_writable_size),
+            inner: Mutex::new(InnerNoiseDecoder::new()),
         }
     }
 
-    /// Returns the size of the buffer that needs to be filled with data from TCP stream
+    /// Returns the size of the buffer that needs to be filled with data from the TCP stream.
     pub fn buffer_size(&self) -> Result<u32, Sv2CodecError> {
-        let buffer_size = self
-            .buffer_size
-            .lock()
-            .map_err(|_| Sv2CodecError::LockError)?;
-        Ok(*buffer_size)
+        let inner_decoder = self.inner.lock().map_err(|_| Sv2CodecError::LockError)?;
+        Ok(inner_decoder.read_len() as u32)
     }
 
-    /// Attempts to decode the next frame after data has been written to the decoder
+    /// Attempts to decode the next frame after data has been written to the decoder.
     ///
-    /// This should be called after reading exactly `buffer_size()` bytes from the TCP stream
-    /// and passing that data to this method.
+    /// Pass exactly `buffer_size()` bytes read from the TCP stream.
     ///
     /// Returns:
     /// - `Ok(message)` if a complete frame was decoded
@@ -54,59 +45,50 @@ impl Sv2Decoder {
         state: Arc<Sv2CodecState>,
     ) -> Result<Sv2Message, Sv2CodecError> {
         let mut inner_decoder = self.inner.lock().map_err(|_| Sv2CodecError::LockError)?;
-        let mut buffer_size = self
-            .buffer_size
-            .lock()
-            .map_err(|_| Sv2CodecError::LockError)?;
 
-        // Write the data to the decoder buffer
         if !data.is_empty() {
-            let decoder_buf = inner_decoder.writable();
-            if decoder_buf.len() != data.len() {
+            let expected = inner_decoder.read_len();
+            if data.len() != expected {
                 return Err(Sv2CodecError::InvalidDataSize {
-                    expected: decoder_buf.len() as u32,
+                    expected: expected as u32,
                     actual: data.len() as u32,
                 });
             }
-            decoder_buf.copy_from_slice(&data);
+            inner_decoder.read_buf()[..data.len()].copy_from_slice(&data);
+            inner_decoder
+                .advance(data.len())
+                .map_err(|_| Sv2CodecError::FailedToDecodeFrame)?;
         }
 
-        // Hold the shared Noise session lock across `next_frame` so concurrent
-        // encode and decode operations cannot overwrite each other's nonce state.
         let decode_result = {
-            let mut state_guard = state.inner.lock().map_err(|_| Sv2CodecError::LockError)?;
-            inner_decoder.next_frame(&mut state_guard)
+            let mut decrypt_guard = state.decrypt.lock().map_err(|_| Sv2CodecError::LockError)?;
+            let decrypt_state = decrypt_guard
+                .take()
+                .ok_or(Sv2CodecError::FailedToDecodeFrame)?;
+            match inner_decoder.next_transport_frame(decrypt_state) {
+                Ok(Decrypted::Frame(frame, next_state)) => {
+                    *decrypt_guard = Some(next_state);
+                    Ok(Some(frame))
+                }
+                Ok(Decrypted::Incomplete(next_state)) => {
+                    *decrypt_guard = Some(next_state);
+                    Ok(None)
+                }
+                Err(e) => Err(e),
+            }
         };
 
         match decode_result {
-            Ok(decoded_frame) => {
-                // Successfully decoded - convert to StandardSv2Frame
-                let mut sv2_frame: StandardSv2Frame<InnerAnyMessage<'static>> = decoded_frame
+            Ok(Some(mut frame)) => {
+                let header = frame.header();
+                let mut payload = frame.payload().to_vec();
+                let sv2_message: InnerAnyMessage<'_> = (header, payload.as_mut_slice())
                     .try_into()
                     .map_err(|_| Sv2CodecError::FailedToDecodeFrame)?;
-
-                let sv2_frame_header = sv2_frame
-                    .get_header()
-                    .ok_or(Sv2CodecError::FailedToGetFrameHeader)?;
-                let mut sv2_message_payload = sv2_frame.payload().to_vec();
-
-                let sv2_message: InnerAnyMessage =
-                    (sv2_frame_header, sv2_message_payload.as_mut_slice())
-                        .try_into()
-                        .map_err(|_| Sv2CodecError::FailedToDecodeFrame)?;
-                let sv2_message: InnerAnyMessage<'static> = sv2_message.into_static();
-
-                // After successful decode, reset to initial state for next frame
-                *buffer_size = 0;
-
-                Ok(inner_to_sv2_message(&sv2_message))
+                let owned = sv2_message.into_owned();
+                Ok(inner_to_sv2_message(&owned))
             }
-            Err(codec_sv2::Error::MissingBytes(bytes_needed)) => {
-                // Update the buffer size for next read
-                *buffer_size = bytes_needed as u32;
-
-                Err(Sv2CodecError::MissingBytes)
-            }
+            Ok(None) => Err(Sv2CodecError::MissingBytes),
             Err(e) => {
                 eprintln!("Failed to decode frame: {:?}", e);
                 Err(Sv2CodecError::FailedToDecodeFrame)

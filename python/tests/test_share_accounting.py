@@ -16,7 +16,7 @@ def _assert_initial_accounting(accounting, expected_batch_size):
         raise Exception("unexpected initial share_work_sum")
     if accounting.get_last_batch_accepted() != 0:
         raise Exception("unexpected initial last_batch_accepted")
-    if accounting.get_last_batch_work_sum() != 0.0:
+    if accounting.get_last_batch_work_sum() != 0:
         raise Exception("unexpected initial last_batch_work_sum")
     if accounting.get_share_batch_size() != expected_batch_size:
         raise Exception("unexpected initial share_batch_size")

@@ -1,10 +1,7 @@
 use crate::channels::server::chain_tip::Sv2ChainTip;
 use bitcoin::transaction::TxOut;
-use channels_sv2::server::{
-    group::GroupChannel,
-    jobs::{extended::ExtendedJob, job_store::DefaultJobStore},
-};
-use parsers_sv2::{AnyMessage, Mining};
+use channels_sv2::server::group::GroupChannel;
+use parsers_sv2::{AnyMessageOwned, MiningOwned};
 use std::sync::Mutex;
 
 use crate::channels::server::error::Sv2ServerGroupChannelError;
@@ -19,7 +16,7 @@ use crate::messages::{
 
 #[derive(uniffi::Object)]
 pub struct Sv2GroupChannelServer {
-    pub inner: Mutex<GroupChannel<'static, DefaultJobStore<ExtendedJob<'static>>>>,
+    pub inner: Mutex<GroupChannel>,
 }
 
 #[uniffi::export]
@@ -28,13 +25,13 @@ impl Sv2GroupChannelServer {
     pub fn new(
         group_channel_id: u32,
         full_extranonce_size: u64,
+        version_rolling_allowed: bool,
         pool_tag_string: String,
     ) -> Result<Self, Sv2ServerGroupChannelError> {
-        let job_store = DefaultJobStore::new();
         let inner = GroupChannel::new_for_pool(
             group_channel_id,
-            job_store,
             full_extranonce_size as usize,
+            version_rolling_allowed,
             pool_tag_string,
         )
         .map_err(|_| Sv2ServerGroupChannelError::FailedToCreateGroupChannel)?;
@@ -87,8 +84,8 @@ impl Sv2GroupChannelServer {
         .map_err(|error| Sv2ServerGroupChannelError::FailedToConvertMessage { error })?;
 
         let inner_template = match any_message {
-            parsers_sv2::AnyMessage::TemplateDistribution(
-                parsers_sv2::TemplateDistribution::NewTemplate(template),
+            parsers_sv2::AnyMessageOwned::TemplateDistribution(
+                parsers_sv2::TemplateDistributionOwned::NewTemplate(template),
             ) => template,
             _ => return Err(Sv2ServerGroupChannelError::MessageIsNotNewTemplate),
         };
@@ -113,8 +110,8 @@ impl Sv2GroupChannelServer {
         .map_err(|error| Sv2ServerGroupChannelError::FailedToConvertMessage { error })?;
 
         let inner_set_new_prev_hash = match any_message {
-            parsers_sv2::AnyMessage::TemplateDistribution(
-                parsers_sv2::TemplateDistribution::SetNewPrevHash(set_new_prev_hash),
+            parsers_sv2::AnyMessageOwned::TemplateDistribution(
+                parsers_sv2::TemplateDistributionOwned::SetNewPrevHash(set_new_prev_hash),
             ) => set_new_prev_hash,
             _ => return Err(Sv2ServerGroupChannelError::MessageIsNotSetNewPrevHash),
         };
@@ -138,7 +135,7 @@ impl Sv2GroupChannelServer {
             .inner
             .lock()
             .map_err(|_| Sv2ServerGroupChannelError::LockError)?;
-        Ok(channel.get_channel_ids().iter().copied().collect())
+        Ok(channel.get_channel_ids().copied().collect())
     }
 
     pub fn get_active_job(&self) -> Result<NewExtendedMiningJob, Sv2ServerGroupChannelError> {
@@ -150,9 +147,9 @@ impl Sv2GroupChannelServer {
             .get_active_job()
             .ok_or(Sv2ServerGroupChannelError::FailedToGetActiveJob)?;
         let inner_job_message = inner_job.get_job_message();
-        let job_message = inner_to_sv2_message(&AnyMessage::Mining(Mining::NewExtendedMiningJob(
-            inner_job_message.clone(),
-        )));
+        let job_message = inner_to_sv2_message(&AnyMessageOwned::Mining(
+            MiningOwned::NewExtendedMiningJob(inner_job_message.clone()),
+        ));
         let job_message = match job_message {
             Sv2Message::NewExtendedMiningJob { message: job } => job,
             _ => return Err(Sv2ServerGroupChannelError::MessageIsNotNewExtendedMiningJob),
@@ -172,8 +169,8 @@ impl Sv2GroupChannelServer {
         let job = inner_job
             .map(|job| {
                 let job_message = job.get_job_message();
-                let job_message = inner_to_sv2_message(&AnyMessage::Mining(
-                    Mining::NewExtendedMiningJob(job_message.clone()),
+                let job_message = inner_to_sv2_message(&AnyMessageOwned::Mining(
+                    MiningOwned::NewExtendedMiningJob(job_message.clone()),
                 ));
                 let job_message = match job_message {
                     Sv2Message::NewExtendedMiningJob { message: job } => job,
@@ -213,7 +210,9 @@ impl Sv2GroupChannelServer {
             .inner
             .lock()
             .map_err(|_| Sv2ServerGroupChannelError::LockError)?;
-        channel.set_full_extranonce_size(full_extranonce_size as usize);
+        channel
+            .set_full_extranonce_size(full_extranonce_size as usize)
+            .map_err(|_| Sv2ServerGroupChannelError::FailedToSetFullExtranonceSize)?;
         Ok(())
     }
 

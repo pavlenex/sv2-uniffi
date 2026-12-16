@@ -1,4 +1,4 @@
-use codec_sv2::{HandshakeRole, State as InnerCodecState};
+use codec_sv2::{Handshake, InitiatorSent, TransportDecryptState, TransportEncryptState};
 use noise_sv2::{
     Initiator, Responder, ELLSWIFT_ENCODING_SIZE, INITIATOR_EXPECTED_HANDSHAKE_MESSAGE_SIZE,
 };
@@ -7,9 +7,19 @@ use std::{convert::TryInto, sync::Mutex};
 
 use crate::codec::error::Sv2CodecError;
 
+enum HandshakePhase {
+    Initiator(Handshake<Initiator>),
+    InitiatorSent(Handshake<InitiatorSent>),
+    Responder(Handshake<Responder>),
+    Complete,
+    Dead,
+}
+
 #[derive(uniffi::Object)]
 pub struct Sv2CodecState {
-    pub inner: Mutex<InnerCodecState>,
+    handshake: Mutex<HandshakePhase>,
+    pub(crate) encrypt: Mutex<Option<TransportEncryptState>>,
+    pub(crate) decrypt: Mutex<Option<TransportDecryptState>>,
 }
 
 #[uniffi::export]
@@ -22,9 +32,9 @@ impl Sv2CodecState {
         let initiator = Initiator::from_raw_k(authority_pub_key)
             .map_err(|_| Sv2CodecError::FailedToCreateInitiator)?;
         Ok(Self {
-            inner: Mutex::new(InnerCodecState::initialized(HandshakeRole::Initiator(
-                initiator,
-            ))),
+            handshake: Mutex::new(HandshakePhase::Initiator(Handshake::initiator(initiator))),
+            encrypt: Mutex::new(None),
+            decrypt: Mutex::new(None),
         })
     }
 
@@ -48,55 +58,89 @@ impl Sv2CodecState {
         )
         .map_err(|_| Sv2CodecError::FailedToCreateResponder)?;
         Ok(Self {
-            inner: Mutex::new(InnerCodecState::initialized(HandshakeRole::Responder(
-                responder,
-            ))),
+            handshake: Mutex::new(HandshakePhase::Responder(Handshake::responder(responder))),
+            encrypt: Mutex::new(None),
+            decrypt: Mutex::new(None),
         })
     }
 
     pub fn step_0(&self) -> Result<Vec<u8>, Sv2CodecError> {
-        let mut state = self.inner.lock().map_err(|_| Sv2CodecError::LockError)?;
-        let handshake_frame = state
-            .step_0()
-            .map_err(|_| Sv2CodecError::FailedHandshakeStep0)?;
-        Ok(handshake_frame.get_payload_when_handshaking())
+        let mut phase = self
+            .handshake
+            .lock()
+            .map_err(|_| Sv2CodecError::LockError)?;
+        match std::mem::replace(&mut *phase, HandshakePhase::Dead) {
+            HandshakePhase::Initiator(handshake) => {
+                let (frame, next) = handshake
+                    .step_0()
+                    .map_err(|_| Sv2CodecError::FailedHandshakeStep0)?;
+                *phase = HandshakePhase::InitiatorSent(next);
+                Ok(frame.payload().to_vec())
+            }
+            other => {
+                *phase = other;
+                Err(Sv2CodecError::FailedHandshakeStep0)
+            }
+        }
     }
 
     pub fn step_1(&self, initiator_frame: Vec<u8>) -> Result<Vec<u8>, Sv2CodecError> {
         let initiator_frame: [u8; ELLSWIFT_ENCODING_SIZE] = initiator_frame
             .try_into()
             .map_err(|_| Sv2CodecError::BadInitiatorFrame)?;
-        let mut state = self.inner.lock().map_err(|_| Sv2CodecError::LockError)?;
-        let (handshake_frame, new_state) = state
-            .step_1(initiator_frame)
-            .map_err(|_| Sv2CodecError::FailedHandshakeStep1)?;
-
-        // Update the state to transport mode
-        *state = new_state;
-
-        Ok(handshake_frame.get_payload_when_handshaking())
+        let mut phase = self
+            .handshake
+            .lock()
+            .map_err(|_| Sv2CodecError::LockError)?;
+        match std::mem::replace(&mut *phase, HandshakePhase::Dead) {
+            HandshakePhase::Responder(handshake) => {
+                let (frame, transport) = handshake
+                    .step_1(initiator_frame)
+                    .map_err(|_| Sv2CodecError::FailedHandshakeStep1)?;
+                let (enc, dec) = transport.split();
+                *self.encrypt.lock().map_err(|_| Sv2CodecError::LockError)? = Some(enc);
+                *self.decrypt.lock().map_err(|_| Sv2CodecError::LockError)? = Some(dec);
+                *phase = HandshakePhase::Complete;
+                Ok(frame.payload().to_vec())
+            }
+            other => {
+                *phase = other;
+                Err(Sv2CodecError::FailedHandshakeStep1)
+            }
+        }
     }
 
     pub fn step_2(&self, responder_frame: Vec<u8>) -> Result<(), Sv2CodecError> {
         let responder_frame: [u8; INITIATOR_EXPECTED_HANDSHAKE_MESSAGE_SIZE] = responder_frame
             .try_into()
             .map_err(|_| Sv2CodecError::BadResponderFrame)?;
-        let mut state = self.inner.lock().map_err(|_| Sv2CodecError::LockError)?;
-        let new_state = state
-            .step_2(responder_frame)
-            .map_err(|_| Sv2CodecError::FailedHandshakeStep2)?;
-
-        // Update the state to transport mode
-        *state = new_state;
-
-        Ok(())
+        let mut phase = self
+            .handshake
+            .lock()
+            .map_err(|_| Sv2CodecError::LockError)?;
+        match std::mem::replace(&mut *phase, HandshakePhase::Dead) {
+            HandshakePhase::InitiatorSent(handshake) => {
+                let transport = handshake
+                    .step_2(responder_frame)
+                    .map_err(|_| Sv2CodecError::FailedHandshakeStep2)?;
+                let (enc, dec) = transport.split();
+                *self.encrypt.lock().map_err(|_| Sv2CodecError::LockError)? = Some(enc);
+                *self.decrypt.lock().map_err(|_| Sv2CodecError::LockError)? = Some(dec);
+                *phase = HandshakePhase::Complete;
+                Ok(())
+            }
+            other => {
+                *phase = other;
+                Err(Sv2CodecError::FailedHandshakeStep2)
+            }
+        }
     }
 
     pub fn handshake_complete(&self) -> Result<bool, Sv2CodecError> {
-        let state = self.inner.lock().map_err(|_| Sv2CodecError::LockError)?;
-        match *state {
-            InnerCodecState::Transport(_) => Ok(true),
-            _ => Ok(false),
-        }
+        let phase = self
+            .handshake
+            .lock()
+            .map_err(|_| Sv2CodecError::LockError)?;
+        Ok(matches!(*phase, HandshakePhase::Complete))
     }
 }

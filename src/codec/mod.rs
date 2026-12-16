@@ -1,7 +1,7 @@
-mod decoder;
-mod encoder;
-mod error;
-mod state;
+pub(crate) mod decoder;
+pub(crate) mod encoder;
+pub(crate) mod error;
+pub(crate) mod state;
 
 #[cfg(test)]
 mod tests {

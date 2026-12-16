@@ -7,16 +7,16 @@ use crate::messages::{
     Sv2Message,
 };
 use channels_sv2::server::jobs::{extended::ExtendedJob, JobOrigin};
-use parsers_sv2::{AnyMessage, Mining, TemplateDistribution};
+use parsers_sv2::{AnyMessageOwned, MiningOwned, TemplateDistributionOwned};
 use std::sync::Mutex;
 
 #[derive(uniffi::Object)]
 pub struct Sv2ExtendedJob {
-    pub inner: Mutex<ExtendedJob<'static>>,
+    pub inner: Mutex<ExtendedJob>,
 }
 
 impl Sv2ExtendedJob {
-    pub fn from_inner(inner: ExtendedJob<'static>) -> Self {
+    pub fn from_inner(inner: ExtendedJob) -> Self {
         Self {
             inner: Mutex::new(inner),
         }
@@ -40,9 +40,9 @@ impl Sv2ExtendedJob {
             .map_err(|_| Sv2ExtendedJobError::LockError)?;
 
         let job_message = inner.get_job_message();
-        let job_message = inner_to_sv2_message(&AnyMessage::Mining(Mining::NewExtendedMiningJob(
-            job_message.clone(),
-        )));
+        let job_message = inner_to_sv2_message(&AnyMessageOwned::Mining(
+            MiningOwned::NewExtendedMiningJob(job_message.clone()),
+        ));
         let job_message = match job_message {
             Sv2Message::NewExtendedMiningJob { message: job } => job,
             _ => return Err(Sv2ExtendedJobError::MessageIsNotNewExtendedMiningJob),
@@ -58,9 +58,10 @@ impl Sv2ExtendedJob {
         let job_origin = inner.get_origin();
         let job_origin = match job_origin {
             JobOrigin::NewTemplate(template) => {
-                let new_template_message = inner_to_sv2_message(&AnyMessage::TemplateDistribution(
-                    TemplateDistribution::NewTemplate(template.clone()),
-                ));
+                let new_template_message =
+                    inner_to_sv2_message(&AnyMessageOwned::TemplateDistribution(
+                        TemplateDistributionOwned::NewTemplate(template.clone()),
+                    ));
                 let new_template_message = match new_template_message {
                     Sv2Message::NewTemplate { message: template } => template,
                     _ => return Err(Sv2ExtendedJobError::MessageIsNotNewTemplate),
@@ -70,8 +71,8 @@ impl Sv2ExtendedJob {
                 }
             }
             JobOrigin::SetCustomMiningJob(job) => {
-                let set_custom_mining_job_message = inner_to_sv2_message(&AnyMessage::Mining(
-                    Mining::SetCustomMiningJob(job.clone()),
+                let set_custom_mining_job_message = inner_to_sv2_message(&AnyMessageOwned::Mining(
+                    MiningOwned::SetCustomMiningJob(job.clone()),
                 ));
                 let set_custom_mining_job_message = match set_custom_mining_job_message {
                     Sv2Message::SetCustomMiningJob { message: job } => job,
@@ -81,6 +82,7 @@ impl Sv2ExtendedJob {
                     set_custom_mining_job: set_custom_mining_job_message,
                 }
             }
+            JobOrigin::Prebuilt => Sv2ExtendedJobOrigin::Prebuilt,
         };
         Ok(job_origin)
     }
@@ -90,7 +92,7 @@ impl Sv2ExtendedJob {
             .inner
             .lock()
             .map_err(|_| Sv2ExtendedJobError::LockError)?;
-        Ok(inner.get_extranonce_prefix().clone())
+        Ok(inner.get_extranonce_prefix().to_vec())
     }
 
     pub fn get_coinbase_outputs(&self) -> Result<Vec<TxOutput>, Sv2ExtendedJobError> {
@@ -111,7 +113,7 @@ impl Sv2ExtendedJob {
             .inner
             .lock()
             .map_err(|_| Sv2ExtendedJobError::LockError)?;
-        Ok(inner.get_min_ntime().into_inner().is_none())
+        Ok(inner.get_ntime_start().is_none())
     }
 }
 
@@ -123,4 +125,5 @@ pub enum Sv2ExtendedJobOrigin {
     SetCustomMiningJob {
         set_custom_mining_job: SetCustomMiningJob,
     },
+    Prebuilt,
 }

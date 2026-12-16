@@ -21,9 +21,9 @@ pub enum ShareValidationError {
     DoesNotMeetTarget,
     VersionRollingNotAllowed,
     DuplicateShare,
-    InvalidCoinbase,
     NoChainTip,
     BadExtranonceSize,
+    SeenSharesBudgetExhausted,
 }
 
 impl Display for ShareValidationError {
@@ -61,7 +61,7 @@ impl ShareAccounting {
         self.inner.get_last_batch_accepted()
     }
 
-    pub fn get_last_batch_work_sum(&self) -> f64 {
+    pub fn get_last_batch_work_sum(&self) -> u64 {
         self.inner.get_last_batch_work_sum()
     }
 

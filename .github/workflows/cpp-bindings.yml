@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  UNIFFI_BINDGEN_CPP_VERSION: v0.8.1+v0.29.4
+  UNIFFI_BINDGEN_CPP_VERSION: v0.10.0+v0.31.0
 
 jobs:
   cpp-bindings:
@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.85
+        uses: dtolnay/rust-toolchain@1.87
 
       - name: Install C++ bindings generator
         run: |

@@ -86,7 +86,7 @@ def test_extended_channel_server():
                 200, 53, 253, 129, 214, 31, 43, 84, 179, 58, 58, 76, 128, 213, 24, 53, 38, 144,
                 205, 88, 172, 20, 251, 22, 217, 141, 21, 221, 21, 0, 0, 0,
             ]),
-            header_timestamp=ntime,
+            ntime_start=ntime,
             nbits=503543726,
             target=bytes([
                 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -156,7 +156,7 @@ def test_extended_channel_server():
                 200, 53, 253, 129, 214, 31, 43, 84, 179, 58, 58, 76, 128, 213, 24, 53, 38, 144,
                 205, 88, 172, 20, 251, 22, 217, 141, 21, 221, 21, 0, 0, 0,
             ]),
-            min_ntime=ntime,
+            ntime_start=ntime,
             nbits=503543726,
             coinbase_tx_version=2,
             coinbase_prefix=b"\x00" * 32,

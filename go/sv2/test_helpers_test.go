@@ -292,11 +292,11 @@ func makeTxOutput() sv2.TxOutput {
 
 func makeSetNewPrevHash(ntime uint32) sv2.SetNewPrevHashTemplateDistribution {
 	return sv2.SetNewPrevHashTemplateDistribution{
-		TemplateId:      1,
-		PrevHash:        prevHashBytes(),
-		HeaderTimestamp: ntime,
-		Nbits:           503543726,
-		Target:          targetBytes(),
+		TemplateId: 1,
+		PrevHash:   prevHashBytes(),
+		NtimeStart: ntime,
+		Nbits:      503543726,
+		Target:     targetBytes(),
 	}
 }
 
@@ -307,7 +307,7 @@ func makeSetCustomMiningJob(ntime uint32) sv2.SetCustomMiningJob {
 		MiningJobToken:           []byte{},
 		Version:                  536870912,
 		PrevHash:                 prevHashBytes(),
-		MinNtime:                 ntime,
+		NtimeStart:               ntime,
 		Nbits:                    503543726,
 		CoinbaseTxVersion:        2,
 		CoinbasePrefix:           repeatedByte(0x00, 32),

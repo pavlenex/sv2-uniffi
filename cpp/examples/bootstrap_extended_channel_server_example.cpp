@@ -129,6 +129,7 @@ public:
         group_channel = sv2::Sv2GroupChannelServer::init(
             next_channel_id(),
             FULL_EXTRANONCE_SIZE,
+            requires_version_rolling,
             mining_server_context.pool_tag_string
         );
         if (group_channel == nullptr) {
@@ -361,7 +362,7 @@ std::vector<sv2::Sv2Message> bootstrap_extended_channel_server(
         .channel_id = new_extended_channel->get_channel_id(),
         .job_id = *future_extended_job_id,
         .prev_hash = mining_server.cached_set_new_prev_hash_tdp.prev_hash,
-        .min_ntime = mining_server.cached_set_new_prev_hash_tdp.header_timestamp,
+        .ntime_start = mining_server.cached_set_new_prev_hash_tdp.ntime_start,
         .nbits = mining_server.cached_set_new_prev_hash_tdp.nbits,
     };
 
@@ -452,9 +453,9 @@ std::string pretty_format(const sv2::NewExtendedMiningJob &message) {
         << "NewExtendedMiningJob("
         << "channel_id=" << message.channel_id
         << ", job_id=" << message.job_id
-        << ", min_ntime=";
-    if (message.min_ntime.has_value()) {
-        oss << *message.min_ntime;
+        << ", ntime_start=";
+    if (message.ntime_start.has_value()) {
+        oss << *message.ntime_start;
     } else {
         oss << "None";
     }
@@ -475,7 +476,7 @@ std::string pretty_format(const sv2::SetNewPrevHashMining &message) {
         << "channel_id=" << message.channel_id
         << ", job_id=" << message.job_id
         << ", prev_hash=" << pretty_bytes(message.prev_hash)
-        << ", min_ntime=" << message.min_ntime
+        << ", ntime_start=" << message.ntime_start
         << ", nbits=" << message.nbits
         << ")";
     return oss.str();
@@ -558,7 +559,7 @@ int main() {
                 .prev_hash = sv2cpp::example::bytes_from_hex(
                     "809F529E2C93330426149012CB31AB5A83D5E59F7D089EE41DCD9F4174010000"
                 ),
-                .header_timestamp = 1754401525,
+                .ntime_start = 1754401525,
                 .nbits = 503543726,
                 .target = sv2cpp::example::bytes_from_hex(
                     "000000000000000000000000000000000000000000000000000000AE77030000"

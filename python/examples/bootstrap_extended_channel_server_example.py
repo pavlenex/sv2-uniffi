@@ -147,6 +147,7 @@ class ConnectionContext:
         self.group_channel = Sv2GroupChannelServer(
             group_channel_id=next(self.channel_id_factory),
             full_extranonce_size=FULL_EXTRANONCE_SIZE,
+            version_rolling_allowed=requires_version_rolling,
             pool_tag_string=mining_server_context.pool_tag_string,
         )
 
@@ -298,7 +299,7 @@ def bootstrap_extended_channel_server(
             channel_id=new_extended_channel.get_channel_id(),  # it's important that the channel_id is the same as the one sent in the future job
             job_id=future_extended_job_id,  # it's important that the job_id is the same as the one sent in the future job
             prev_hash=mining_server.cached_set_new_prev_hash_tdp.prev_hash,
-            min_ntime=mining_server.cached_set_new_prev_hash_tdp.header_timestamp,
+            ntime_start=mining_server.cached_set_new_prev_hash_tdp.ntime_start,
             nbits=mining_server.cached_set_new_prev_hash_tdp.nbits,
         )
 
@@ -372,7 +373,7 @@ def main():
             prev_hash=bytes.fromhex(
                 "809F529E2C93330426149012CB31AB5A83D5E59F7D089EE41DCD9F4174010000"
             ),
-            header_timestamp=1754401525,
+            ntime_start=1754401525,
             nbits=503543726,
             target=bytes.fromhex(
                 "000000000000000000000000000000000000000000000000000000AE77030000"
